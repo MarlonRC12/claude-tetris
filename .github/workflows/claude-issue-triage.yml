@@ -58,8 +58,11 @@ jobs:
             labels: los nombres exactos de labels.json que apliquen (normalmente
             1 o 2). Lista vacía si ninguno encaja.
 
-            diagnostico: Markdown en español, conciso, para que otra persona o
-            agente implemente la solución. Secciones:
+            diagnostico: texto en español, conciso, para que otra persona o
+            agente implemente la solución. Se publica tal cual como comentario
+            del issue: usa Markdown compatible con GitHub (GitHub Flavored
+            Markdown), con saltos de línea reales, código en bloques con ``` y
+            sin envolver todo el comentario en un bloque de código. Secciones:
             ### Resumen
             ### Causa probable (o estado actual, si es una mejora)
             ### Código involucrado (archivo:línea, verificado leyendo el código)
