@@ -15,6 +15,7 @@ const COLORS = [
   '#ffb74d', // L - orange
   '#bdbdbd', // Tuerca - gris acero
   '#ff80ab', // Más - rosa
+  '#ffff00', // Rayo - amarillo eléctrico
 ];
 
 // Paleta más saturada/oscura para fondo claro
@@ -29,6 +30,7 @@ const COLORS_LIGHT = [
   '#fb8c00', // L
   '#616161', // Tuerca
   '#ec407a', // Más
+  '#fdd835', // Rayo
 ];
 
 const PIECES = [
@@ -42,9 +44,15 @@ const PIECES = [
   [[0,0,7],[7,7,7],[0,0,0]],                  // L
   [[8,8,8],[8,0,8],[8,8,8]],                  // Tuerca (hueco en el centro)
   [[0,9,0],[9,9,9],[0,9,0]],                  // Más (+)
+  [[10]],                                      // Rayo (powerup, siempre el último)
 ];
 
 const LINE_SCORES = [0, 100, 300, 500, 800];
+
+const RAYO = 10;
+const RAYO_CHANCE = 0.08;
+const RAYO_SCORE = 10;      // puntos por bloque destruido (× nivel)
+const FLASH_MS = 200;
 
 const canvas = document.getElementById('board');
 const ctx = canvas.getContext('2d');
@@ -63,16 +71,17 @@ const themeLabel = document.getElementById('theme-label');
 let theme = 'dark';
 let gridColor = '#22222e';
 
-let board, current, next, score, lines, level, paused, gameOver, lastTime, dropAccum, dropInterval, animId;
+let board, current, next, score, lines, level, paused, gameOver, lastTime, dropAccum, dropInterval, animId, flash;
 
 function createBoard() {
   return Array.from({ length: ROWS }, () => new Array(COLS).fill(0));
 }
 
 function randomPiece() {
-  const type = Math.floor(Math.random() * (PIECES.length - 1)) + 1;
+  // el Rayo tiene su propia probabilidad; el resto se reparte entre las piezas normales
+  const type = Math.random() < RAYO_CHANCE ? RAYO : Math.floor(Math.random() * (RAYO - 1)) + 1;
   const shape = PIECES[type].map(row => [...row]);
-  return { type, shape, x: Math.floor(COLS / 2) - Math.floor(shape[0].length / 2), y: 0 };
+  return { type, shape, x: Math.floor(COLS / 2) - Math.floor(shape[0].length / 2), y: 0, dir: 'row' };
 }
 
 function collide(shape, ox, oy) {
@@ -98,6 +107,10 @@ function rotateCW(shape) {
 }
 
 function tryRotate() {
+  if (current.type === RAYO) {
+    current.dir = current.dir === 'row' ? 'col' : 'row';
+    return;
+  }
   const rotated = rotateCW(current.shape);
   const kicks = [0, -1, 1, -2, 2];
   for (const kick of kicks) {
@@ -135,6 +148,21 @@ function clearLines() {
   }
 }
 
+function fireRayo() {
+  const { x, y, dir } = current;
+  const cells = dir === 'row' ? board[y] : board.map(row => row[x]);
+  const destroyed = cells.filter(v => v !== 0).length;
+  if (dir === 'row') {
+    board.splice(y, 1);
+    board.unshift(new Array(COLS).fill(0));
+  } else {
+    for (const row of board) row[x] = 0;
+  }
+  score += destroyed * RAYO_SCORE * level;
+  flash = { dir, index: dir === 'row' ? y : x, start: performance.now() };
+  updateHUD();
+}
+
 function ghostY() {
   let gy = current.y;
   while (!collide(current.shape, current.x, gy + 1)) gy++;
@@ -159,8 +187,12 @@ function softDrop() {
 }
 
 function lockPiece() {
-  merge();
-  clearLines();
+  if (current.type === RAYO) {
+    fireRayo(); // se consume, nunca entra en board
+  } else {
+    merge();
+    clearLines();
+  }
   spawn();
 }
 
@@ -189,6 +221,40 @@ function drawBlock(context, x, y, colorIndex, size, alpha) {
   context.fillStyle = 'rgba(255,255,255,0.12)';
   context.fillRect(x * size + 1, y * size + 1, size - 2, 4);
   context.globalAlpha = 1;
+}
+
+function drawRayo(context, x, y, size, dir, alpha) {
+  drawBlock(context, x, y, RAYO, size, alpha);
+  const cx = (x + 0.5) * size;
+  const cy = (y + 0.5) * size;
+  const half = size * 0.34;
+  const head = size * 0.16;
+  context.save();
+  context.globalAlpha = alpha ?? 1;
+  context.translate(cx, cy);
+  if (dir === 'col') context.rotate(Math.PI / 2);
+  context.strokeStyle = '#1a1a1a';
+  context.lineWidth = 2;
+  context.beginPath();
+  context.moveTo(-half, 0);
+  context.lineTo(half, 0);
+  context.moveTo(-half + head, -head);
+  context.lineTo(-half, 0);
+  context.lineTo(-half + head, head);
+  context.moveTo(half - head, -head);
+  context.lineTo(half, 0);
+  context.lineTo(half - head, head);
+  context.stroke();
+  context.restore();
+}
+
+// franja sobre una fila o columna completa del tablero
+function drawBeam(dir, index, alpha) {
+  ctx.globalAlpha = alpha;
+  ctx.fillStyle = (theme === 'light' ? COLORS_LIGHT : COLORS)[RAYO];
+  if (dir === 'row') ctx.fillRect(0, index * BLOCK, COLS * BLOCK, BLOCK);
+  else ctx.fillRect(index * BLOCK, 0, BLOCK, ROWS * BLOCK);
+  ctx.globalAlpha = 1;
 }
 
 function drawGrid() {
@@ -220,12 +286,27 @@ function draw() {
   // en game over la pieza que no cupo no se dibuja
   if (gameOver) return;
 
+  if (flash) {
+    const t = (performance.now() - flash.start) / FLASH_MS;
+    if (t < 1) drawBeam(flash.dir, flash.index, 0.8 * (1 - t));
+    else flash = null;
+  }
+
   // ghost
   const gy = ghostY();
+  const ghostAlpha = theme === 'light' ? 0.35 : 0.2;
+
+  if (current.type === RAYO) {
+    drawBeam(current.dir, current.dir === 'row' ? gy : current.x, 0.18);
+    drawRayo(ctx, current.x, gy, BLOCK, current.dir, ghostAlpha);
+    drawRayo(ctx, current.x, current.y, BLOCK, current.dir);
+    return;
+  }
+
   for (let r = 0; r < current.shape.length; r++)
     for (let c = 0; c < current.shape[r].length; c++)
       if (current.shape[r][c])
-        drawBlock(ctx, current.x + c, gy + r, current.shape[r][c], BLOCK, theme === 'light' ? 0.35 : 0.2);
+        drawBlock(ctx, current.x + c, gy + r, current.shape[r][c], BLOCK, ghostAlpha);
 
   // current piece
   for (let r = 0; r < current.shape.length; r++)
@@ -239,6 +320,10 @@ function drawNext() {
   const shape = next.shape;
   const offX = Math.floor((4 - shape[0].length) / 2);
   const offY = Math.floor((4 - shape.length) / 2);
+  if (next.type === RAYO) {
+    drawRayo(nextCtx, 1.5, 1.5, NB, next.dir);
+    return;
+  }
   for (let r = 0; r < shape.length; r++)
     for (let c = 0; c < shape[r].length; c++)
       drawBlock(nextCtx, offX + c, offY + r, shape[r][c], NB);
@@ -292,6 +377,7 @@ function init() {
   level = 1;
   paused = false;
   gameOver = false;
+  flash = null;
   dropInterval = 1000;
   dropAccum = 0;
   lastTime = performance.now();

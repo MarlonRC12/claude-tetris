@@ -37,6 +37,7 @@ Es una versión jugable del Tetris clásico con todas las mecánicas que esperar
 - Las **7 piezas estándar** (I, O, T, S, Z, J, L) con colores diferenciados.
 - Pieza reto **Tuerca**: 3×3 con el centro vacío. Al fijarse, el hueco queda encerrado hasta que se limpie la fila superior de la tuerca. Sale con la misma frecuencia que las demás.
 - Pieza reto **Más (+)**: cruz de 5 bloques en 3×3. Nunca asienta plana y suele dejar huecos bajo los brazos. Misma frecuencia que las demás.
+- Powerup **Rayo** (1 × 1): aparece con un 8 % de probabilidad. Al fijarse se consume y limpia la fila o la columna completa donde aterriza; `↑` / `X` alterna la dirección (la flecha y una franja muestran el objetivo). La fila eliminada hace bajar lo que hay encima; la columna solo se vacía.
 - **Rotación** con _wall kicks_ básicos (pequeños desplazamientos para que la pieza pueda rotar pegada a la pared).
 - **Soft drop** (bajada acelerada) y **hard drop** (caída instantánea).
 - **Pieza fantasma** (_ghost piece_): muestra dónde aterrizará la pieza actual.
@@ -84,7 +85,7 @@ Después abre `http://localhost:8000` en el navegador.
 | Tecla     | Acción                            |
 | --------- | --------------------------------- |
 | `←` / `→` | Mover la pieza horizontalmente    |
-| `↑` o `X` | Rotar la pieza en sentido horario |
+| `↑` o `X` | Rotar la pieza (Rayo: fila/columna) |
 | `↓`       | Soft drop (bajar más rápido)      |
 | `Espacio` | Hard drop (caída instantánea)     |
 | `P`       | Pausar / reanudar                 |
@@ -113,13 +114,13 @@ Aporta el aspecto visual con estética _dark / retro arcade_: fondo oscuro por d
 
 Contiene toda la lógica del juego. A grandes rasgos:
 
-- **Modelo del tablero**: una matriz `ROWS × COLS` donde cada celda guarda `0` (vacía) o un índice de color (1–9) que identifica la pieza.
+- **Modelo del tablero**: una matriz `ROWS × COLS` donde cada celda guarda `0` (vacía) o un índice de color (1–9) que identifica la pieza (el 10 es el Rayo, que nunca se guarda en el tablero).
 - **Piezas**: definidas como matrices cuadradas. Para rotar se calcula la transposición + reverso de filas (`rotateCW`).
 - **Detección de colisiones** (`collide`): comprueba que ninguna celda de la pieza salga del tablero ni se solape con bloques ya fijados.
 - **Wall kicks** (`tryRotate`): si la rotación choca, intenta desplazar la pieza ±1 y ±2 columnas antes de descartar el giro.
 - **Game loop** (`loop`): basado en `requestAnimationFrame`, acumula el tiempo transcurrido y baja la pieza una fila cuando se supera `dropInterval`.
 - **Limpieza de líneas** (`clearLines`): recorre el tablero de abajo hacia arriba; cada fila completa se elimina y se inserta una vacía en la cima.
-- **Puntuación**: usa la tabla clásica `[0, 100, 300, 500, 800]` multiplicada por el nivel actual; el hard drop suma 2 puntos por celda recorrida y el soft drop 1 punto por fila.
+- **Puntuación**: usa la tabla clásica `[0, 100, 300, 500, 800]` multiplicada por el nivel actual; el hard drop suma 2 puntos por celda recorrida y el soft drop 1 punto por fila. El Rayo da 10 puntos × bloque destruido × nivel; no cuenta como línea ni sube de nivel.
 - **Nivel y velocidad**: el nivel sube cada 10 líneas; la velocidad de caída se calcula como `max(100, 1000 − (level − 1) × 90)` milisegundos.
 - **Tema** (`setTheme`): fija `data-theme` en `<html>`, lee el color de la rejilla de `--grid`, usa la paleta `COLORS_LIGHT` en modo claro y guarda la preferencia en `localStorage`.
 - **Ghost piece** (`ghostY`): proyecta la posición final de la pieza actual hacia abajo y la dibuja con `globalAlpha = 0.2`.
@@ -136,6 +137,7 @@ init()
    loop(timestamp)
      ├─ acumula dt
      ├─ si dt ≥ dropInterval → baja la pieza o llama a lockPiece()
+     │    (lockPiece: Rayo → fireRayo(); resto → merge() + clearLines(); luego spawn())
      ├─ draw()  (grid + tablero + ghost + pieza actual)
      └─ requestAnimationFrame(loop)
 
@@ -179,9 +181,11 @@ Algunos parámetros fáciles de tunear en `game.js`:
 | `COLS`         | Columnas del tablero                     | `10`                  |
 | `ROWS`         | Filas del tablero                        | `20`                  |
 | `BLOCK`        | Tamaño en píxeles de cada celda          | `30`                  |
-| `COLORS`       | Paleta de piezas (tema oscuro)           | 9 colores             |
-| `COLORS_LIGHT` | Paleta de piezas (tema claro)            | 9 colores             |
+| `COLORS`       | Paleta de piezas (tema oscuro)           | 10 colores            |
+| `COLORS_LIGHT` | Paleta de piezas (tema claro)            | 10 colores            |
 | `LINE_SCORES`  | Puntos por 1, 2, 3 o 4 líneas eliminadas | `[0,100,300,500,800]` |
+| `RAYO_CHANCE`  | Probabilidad de que salga el Rayo        | `0.08`                |
+| `RAYO_SCORE`   | Puntos por bloque destruido por el Rayo  | `10`                  |
 | `dropInterval` | Velocidad inicial de caída en ms         | `1000`                |
 
 > Si cambias `COLS`, `ROWS` o `BLOCK`, recuerda ajustar también `width` y `height` del `<canvas id="board">` en `index.html` para que coincida (`COLS × BLOCK` × `ROWS × BLOCK`).
