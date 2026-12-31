@@ -16,6 +16,7 @@ const COLORS = [
   '#bdbdbd', // Tuerca - gris acero
   '#ff80ab', // Más - rosa
   '#ffff00', // Rayo - amarillo eléctrico
+  '#ff3d00', // Bomba - naranja fuego
 ];
 
 // Paleta más saturada/oscura para fondo claro
@@ -31,6 +32,7 @@ const COLORS_LIGHT = [
   '#616161', // Tuerca
   '#ec407a', // Más
   '#fdd835', // Rayo
+  '#d50000', // Bomba
 ];
 
 const PIECES = [
@@ -44,14 +46,18 @@ const PIECES = [
   [[0,0,7],[7,7,7],[0,0,0]],                  // L
   [[8,8,8],[8,0,8],[8,8,8]],                  // Tuerca (hueco en el centro)
   [[0,9,0],[9,9,9],[0,9,0]],                  // Más (+)
-  [[10]],                                      // Rayo (powerup, siempre el último)
+  [[10]],                                      // Rayo (powerup)
+  [[11]],                                      // Bomba (powerup)
 ];
 
 const LINE_SCORES = [0, 100, 300, 500, 800];
 
+// índices >= RAYO son powerups: piezas 1×1 que se consumen al fijarse
 const RAYO = 10;
+const BOMBA = 11;
 const RAYO_CHANCE = 0.08;
-const RAYO_SCORE = 10;      // puntos por bloque destruido (× nivel)
+const BOMBA_LINES = 5;      // una Bomba cada tantas líneas
+const POWERUP_SCORE = 10;   // puntos por bloque destruido (× nivel)
 const FLASH_MS = 200;
 
 const canvas = document.getElementById('board');
@@ -71,7 +77,7 @@ const themeLabel = document.getElementById('theme-label');
 let theme = 'dark';
 let gridColor = '#22222e';
 
-let board, current, next, score, lines, level, paused, gameOver, lastTime, dropAccum, dropInterval, animId, flash;
+let board, current, next, score, lines, level, paused, gameOver, lastTime, dropAccum, dropInterval, animId, flash, bombPending;
 
 function createBoard() {
   return Array.from({ length: ROWS }, () => new Array(COLS).fill(0));
@@ -80,6 +86,10 @@ function createBoard() {
 function randomPiece() {
   // el Rayo tiene su propia probabilidad; el resto se reparte entre las piezas normales
   const type = Math.random() < RAYO_CHANCE ? RAYO : Math.floor(Math.random() * (RAYO - 1)) + 1;
+  return makePiece(type);
+}
+
+function makePiece(type) {
   const shape = PIECES[type].map(row => [...row]);
   return { type, shape, x: Math.floor(COLS / 2) - Math.floor(shape[0].length / 2), y: 0, dir: 'row' };
 }
@@ -111,6 +121,7 @@ function tryRotate() {
     current.dir = current.dir === 'row' ? 'col' : 'row';
     return;
   }
+  if (current.type === BOMBA) return;
   const rotated = rotateCW(current.shape);
   const kicks = [0, -1, 1, -2, 2];
   for (const kick of kicks) {
@@ -140,6 +151,8 @@ function clearLines() {
     }
   }
   if (cleared) {
+    // como mucho 4 líneas por pieza: nunca se cruzan dos múltiplos a la vez
+    if (Math.floor((lines + cleared) / BOMBA_LINES) > Math.floor(lines / BOMBA_LINES)) bombPending = true;
     lines += cleared;
     score += (LINE_SCORES[cleared] || 0) * level;
     level = Math.floor(lines / 10) + 1;
@@ -148,18 +161,35 @@ function clearLines() {
   }
 }
 
-function fireRayo() {
-  const { x, y, dir } = current;
-  const cells = dir === 'row' ? board[y] : board.map(row => row[x]);
-  const destroyed = cells.filter(v => v !== 0).length;
-  if (dir === 'row') {
-    board.splice(y, 1);
-    board.unshift(new Array(COLS).fill(0));
-  } else {
-    for (const row of board) row[x] = 0;
+// celdas que destruye un powerup situado en la fila y, ya recortadas al tablero
+function powerupArea(piece, y) {
+  if (piece.type === RAYO) {
+    return piece.dir === 'row'
+      ? { x: 0, y, w: COLS, h: 1 }
+      : { x: piece.x, y: 0, w: 1, h: ROWS };
   }
-  score += destroyed * RAYO_SCORE * level;
-  flash = { dir, index: dir === 'row' ? y : x, start: performance.now() };
+  // la Bomba se centra en el bloque que la frena; en el suelo, en sí misma
+  const cy = Math.min(y + 1, ROWS - 1);
+  const x = Math.max(piece.x - 1, 0);
+  const top = Math.max(cy - 1, 0);
+  return { x, y: top, w: Math.min(piece.x + 2, COLS) - x, h: Math.min(cy + 2, ROWS) - top };
+}
+
+function firePowerup() {
+  const area = powerupArea(current, current.y);
+  let destroyed = 0;
+  for (let r = area.y; r < area.y + area.h; r++)
+    for (let c = area.x; c < area.x + area.w; c++) {
+      if (board[r][c]) destroyed++;
+      board[r][c] = 0;
+    }
+  // la fila del Rayo desaparece y lo de arriba baja, como una línea
+  if (current.type === RAYO && current.dir === 'row') {
+    board.splice(area.y, 1);
+    board.unshift(new Array(COLS).fill(0));
+  }
+  score += destroyed * POWERUP_SCORE * level;
+  flash = { area, type: current.type, start: performance.now() };
   updateHUD();
 }
 
@@ -187,8 +217,8 @@ function softDrop() {
 }
 
 function lockPiece() {
-  if (current.type === RAYO) {
-    fireRayo(); // se consume, nunca entra en board
+  if (current.type >= RAYO) {
+    firePowerup(); // se consume, nunca entra en board
   } else {
     merge();
     clearLines();
@@ -198,7 +228,8 @@ function lockPiece() {
 
 function spawn() {
   current = next;
-  next = randomPiece();
+  next = bombPending ? makePiece(BOMBA) : randomPiece();
+  bombPending = false;
   if (collide(current.shape, current.x, current.y)) {
     endGame();
   }
@@ -248,12 +279,41 @@ function drawRayo(context, x, y, size, dir, alpha) {
   context.restore();
 }
 
-// franja sobre una fila o columna completa del tablero
-function drawBeam(dir, index, alpha) {
+function drawBomba(context, x, y, size, alpha) {
+  drawBlock(context, x, y, BOMBA, size, alpha);
+  const cx = (x + 0.46) * size;
+  const cy = (y + 0.58) * size;
+  context.save();
+  context.globalAlpha = alpha ?? 1;
+  context.fillStyle = '#1a1a1a';
+  context.beginPath();
+  context.arc(cx, cy, size * 0.24, 0, Math.PI * 2);
+  context.fill();
+  // mecha
+  context.strokeStyle = '#1a1a1a';
+  context.lineWidth = 2;
+  context.beginPath();
+  context.moveTo(cx + size * 0.12, cy - size * 0.2);
+  context.quadraticCurveTo(cx + size * 0.2, cy - size * 0.38, cx + size * 0.3, cy - size * 0.32);
+  context.stroke();
+  // chispa
+  context.fillStyle = '#ffeb3b';
+  context.beginPath();
+  context.arc(cx + size * 0.31, cy - size * 0.32, size * 0.08, 0, Math.PI * 2);
+  context.fill();
+  context.restore();
+}
+
+function drawPowerup(context, piece, x, y, size, alpha) {
+  if (piece.type === RAYO) drawRayo(context, x, y, size, piece.dir, alpha);
+  else drawBomba(context, x, y, size, alpha);
+}
+
+// resalta las celdas afectadas por un powerup
+function drawArea(area, type, alpha) {
   ctx.globalAlpha = alpha;
-  ctx.fillStyle = (theme === 'light' ? COLORS_LIGHT : COLORS)[RAYO];
-  if (dir === 'row') ctx.fillRect(0, index * BLOCK, COLS * BLOCK, BLOCK);
-  else ctx.fillRect(index * BLOCK, 0, BLOCK, ROWS * BLOCK);
+  ctx.fillStyle = (theme === 'light' ? COLORS_LIGHT : COLORS)[type];
+  ctx.fillRect(area.x * BLOCK, area.y * BLOCK, area.w * BLOCK, area.h * BLOCK);
   ctx.globalAlpha = 1;
 }
 
@@ -288,7 +348,7 @@ function draw() {
 
   if (flash) {
     const t = (performance.now() - flash.start) / FLASH_MS;
-    if (t < 1) drawBeam(flash.dir, flash.index, 0.8 * (1 - t));
+    if (t < 1) drawArea(flash.area, flash.type, 0.8 * (1 - t));
     else flash = null;
   }
 
@@ -296,10 +356,10 @@ function draw() {
   const gy = ghostY();
   const ghostAlpha = theme === 'light' ? 0.35 : 0.2;
 
-  if (current.type === RAYO) {
-    drawBeam(current.dir, current.dir === 'row' ? gy : current.x, 0.18);
-    drawRayo(ctx, current.x, gy, BLOCK, current.dir, ghostAlpha);
-    drawRayo(ctx, current.x, current.y, BLOCK, current.dir);
+  if (current.type >= RAYO) {
+    drawArea(powerupArea(current, gy), current.type, 0.18);
+    drawPowerup(ctx, current, current.x, gy, BLOCK, ghostAlpha);
+    drawPowerup(ctx, current, current.x, current.y, BLOCK);
     return;
   }
 
@@ -320,8 +380,8 @@ function drawNext() {
   const shape = next.shape;
   const offX = Math.floor((4 - shape[0].length) / 2);
   const offY = Math.floor((4 - shape.length) / 2);
-  if (next.type === RAYO) {
-    drawRayo(nextCtx, 1.5, 1.5, NB, next.dir);
+  if (next.type >= RAYO) {
+    drawPowerup(nextCtx, next, 1.5, 1.5, NB);
     return;
   }
   for (let r = 0; r < shape.length; r++)
@@ -378,6 +438,7 @@ function init() {
   paused = false;
   gameOver = false;
   flash = null;
+  bombPending = false;
   dropInterval = 1000;
   dropAccum = 0;
   lastTime = performance.now();
