@@ -14,6 +14,7 @@ const COLORS = [
   '#90caf9', // J - pale blue
   '#ffb74d', // L - orange
   '#bdbdbd', // Tuerca - gris acero
+  '#ff80ab', // Más - rosa
 ];
 
 // Paleta más saturada/oscura para fondo claro
@@ -27,6 +28,7 @@ const COLORS_LIGHT = [
   '#1e88e5', // J
   '#fb8c00', // L
   '#616161', // Tuerca
+  '#ec407a', // Más
 ];
 
 const PIECES = [
@@ -39,6 +41,7 @@ const PIECES = [
   [[6,0,0],[6,6,6],[0,0,0]],                  // J
   [[0,0,7],[7,7,7],[0,0,0]],                  // L
   [[8,8,8],[8,0,8],[8,8,8]],                  // Tuerca (hueco en el centro)
+  [[0,9,0],[9,9,9],[0,9,0]],                  // Más (+)
 ];
 
 const LINE_SCORES = [0, 100, 300, 500, 800];

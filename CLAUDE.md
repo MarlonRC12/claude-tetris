@@ -16,7 +16,7 @@ node --check game.js           # syntax check only
 
 All logic is in `game.js`, a classic script (no modules) loaded at the end of `index.html`, using global mutable state (`board`, `current`, `next`, `score`, `paused`, `gameOver`, …) that `init()` resets for both first load and restart.
 
-- **Color index is the piece identity.** `PIECES[i]` matrices are filled with the value `i`, which also indexes `COLORS`. `board` cells store that same value (`0` = empty). Adding a piece means updating `PIECES`, `COLORS` and `COLORS_LIGHT`; `randomPiece()` picks from `PIECES.length`. Index 8 is the "Tuerca" (3×3 with an empty center).
+- **Color index is the piece identity.** `PIECES[i]` matrices are filled with the value `i`, which also indexes `COLORS`. `board` cells store that same value (`0` = empty). Adding a piece means updating `PIECES`, `COLORS` and `COLORS_LIGHT`; `randomPiece()` picks from `PIECES.length`. Index 8 is the "Tuerca" (3×3 with an empty center), index 9 the "Más" (3×3 plus sign).
 - **All movement is validated through `collide(shape, x, y)`** before mutating `current`: gravity, keyboard moves, wall kicks (`tryRotate`), ghost piece (`ghostY`) and game-over detection (`spawn`).
 - **Piece lifecycle:** `lockPiece()` → `merge()` → `clearLines()` (score, level, `dropInterval`) → `spawn()` → `endGame()` if the new piece already collides.
 - **Two paths advance the game:** the `requestAnimationFrame` `loop()` (gravity + `draw()`) and the `keydown` handler. Pause and game over work by cancelling `animId`.
